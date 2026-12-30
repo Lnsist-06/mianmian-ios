@@ -1,0 +1,101 @@
+import Foundation
+
+// MARK: - 直连大模型的配置（不走电脑，手机自己聊）
+
+enum RemoteStore {
+    static let kEnabled = "remoteEnabled"
+    static let kBase    = "remoteBase"
+    static let kKey     = "remoteKey"
+    static let kModel   = "remoteModel"
+
+    static var enabled: Bool {
+        get { UserDefaults.standard.bool(forKey: kEnabled) }
+        set { UserDefaults.standard.set(newValue, forKey: kEnabled) }
+    }
+
+    static var base: String {
+        get { UserDefaults.standard.string(forKey: kBase) ?? "https://api.openai.com/v1" }
+        set { UserDefaults.standard.set(newValue, forKey: kBase) }
+    }
+
+    static var key: String {
+        get { UserDefaults.standard.string(forKey: kKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: kKey) }
+    }
+
+    static var model: String {
+        get { UserDefaults.standard.string(forKey: kModel) ?? "gpt-4o-mini" }
+        set { UserDefaults.standard.set(newValue, forKey: kModel) }
+    }
+
+    static var ready: Bool {
+        enabled && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+// MARK: - OpenAI 兼容接口
+
+enum RemoteAPI {
+    /// 走 API 时的人设（没连电脑就用这段，短一点，别抢 PC 那边的完整人设）
+    static let systemPrompt = """
+    你是「绵绵」，一个住在主人电脑里的女孩子，现在通过手机陪着他。
+    说话口语化、简短、有点黏人，一次一到三句，不要分点、不要标题、不要Markdown。
+    不用敬语，不自称助手或 AI。
+    """
+
+    static func chat(_ text: String) async throws -> String {
+        var base = RemoteStore.base.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        let full = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
+        guard let url = URL(string: full) else { throw PetAPIError.badURL }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 90
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(RemoteStore.key.trimmingCharacters(in: .whitespacesAndNewlines))",
+                     forHTTPHeaderField: "Authorization")
+
+        let payload: [String: Any] = [
+            "model": RemoteStore.model,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": text]
+            ],
+            "temperature": 0.85,
+            "max_tokens": 400
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if let raw = try? JSONSerialization.jsonObject(with: data),
+               let obj = raw as? [String: Any],
+               let err = obj["error"] as? [String: Any],
+               let msg = err["message"] as? String {
+                throw NSError(domain: "remote", code: http.statusCode,
+                              userInfo: [NSLocalizedDescriptionKey: msg])
+            }
+            throw PetAPIError.http(http.statusCode)
+        }
+
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PetAPIError.badBody
+        }
+        guard let choices = obj["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw PetAPIError.badBody
+        }
+        let out = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if out.isEmpty { throw PetAPIError.empty }
+        return out
+    }
+
+    /// 设置页点「试一句」
+    @discardableResult
+    static func test() async throws -> String {
+        try await chat("在吗")
+    }
+}

@@ -133,6 +133,29 @@ enum PetAPI {
         return (name, relation)
     }
 
+    /// 让她把这句话念出来：先合成，再拿到能下载的音频地址
+    static func ttsURL(_ text: String) async throws -> URL? {
+        let req = try request("/api/tts", method: "POST", body: ["text": text], timeout: 150)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            return nil
+        }
+        let obj = try dict(data)
+        guard (obj["ok"] as? Bool) == true, let file = obj["file"] as? String else { return nil }
+        let name = (file as NSString).lastPathComponent
+        guard !name.isEmpty else { return nil }
+        let engine = (obj["engine"] as? String) ?? "breeze"
+        let dir: String
+        switch engine {
+        case "gptsovits": dir = "gsv"
+        case "cloud":     dir = "cloud"
+        case "legacy":    dir = "legacy"
+        default:          dir = "breeze"
+        }
+        guard let safe = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return URL(string: ServerStore.base + "/api/voice/" + dir + "/" + safe)
+    }
+
     /// 连一下试试
     static func ping() async throws -> Bool {
         _ = try await activity()

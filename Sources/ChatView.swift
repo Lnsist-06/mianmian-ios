@@ -5,6 +5,7 @@ struct ChatMessage: Identifiable {
     var mine: Bool
     var text: String
     var failed: Bool = false
+    var viaAPI: Bool = false
 }
 
 struct ChatView: View {
@@ -17,26 +18,35 @@ struct ChatView: View {
     @State private var showSettings = false
     @FocusState private var inputFocused: Bool
 
+    @ObservedObject private var voice = VoicePlayer.shared
+    @AppStorage("voiceOn") private var voiceOn = true
+
     private let bg = Color(red: 0.07, green: 0.07, blue: 0.09)
     private let bubbleMine = Color(red: 0.95, green: 0.62, blue: 0.68)
     private let bubblePet = Color(red: 0.16, green: 0.16, blue: 0.19)
 
+    private var directMode: Bool { RemoteStore.ready }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                statusBar
+                header
                 chatList
                 inputBar
             }
             .background(bg.ignoresSafeArea())
-            .navigationTitle(petName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(petName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showSettings = true } label: {
                         Image(systemName: "gearshape")
                     }
-                    .tint(.white)
+                    .tint(.white.opacity(0.8))
                 }
             }
             .sheet(isPresented: $showSettings) {
@@ -50,26 +60,56 @@ struct ChatView: View {
         }
     }
 
-    // MARK: 顶部状态
+    // MARK: 顶部：她的样子 + 她在干嘛
 
-    private var statusBar: some View {
-        HStack(spacing: 8) {
-            Text(activity.emoji)
-                .font(.system(size: 18))
-            Text(activity.pretty)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.75))
+    private var header: some View {
+        HStack(spacing: 12) {
+            PetAvatar(act: activity.act, size: 52)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(petName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                HStack(spacing: 5) {
+                    Text(activity.emoji)
+                        .font(.system(size: 12))
+                    Text(activity.pretty)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+
             Spacer()
-            Circle()
-                .fill(online ? Color.green : Color.gray)
-                .frame(width: 7, height: 7)
-            Text(online ? "已连上" : "没连上")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.55))
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 7, height: 7)
+                    Text(statusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                if voice.speaking {
+                    Text("在说…")
+                        .font(.system(size: 10))
+                        .foregroundStyle(bubbleMine.opacity(0.9))
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.03))
+        .background(Color.white.opacity(0.035))
+    }
+
+    private var statusDotColor: Color {
+        if directMode { return bubbleMine }
+        return online ? .green : .gray
+    }
+
+    private var statusText: String {
+        if directMode { return online ? "直连 API" : "API 待验证" }
+        return online ? "已连上" : "没连上"
     }
 
     // MARK: 消息区
@@ -79,23 +119,41 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if messages.isEmpty {
-                        Text("说句话试试，她在电脑那边等着。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.35))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
+                        VStack(spacing: 14) {
+                            GIFView(name: "pet_appear")
+                                .frame(width: 120, height: 120)
+                                .padding(.top, 30)
+                            Text(sentinelHint)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.white.opacity(0.35))
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 10)
                     }
+
                     ForEach(messages) { m in
                         row(m).id(m.id)
                     }
+
                     if sending {
-                        HStack(spacing: 6) {
-                            ProgressView().tint(.white.opacity(0.5))
-                            Text("正在回…")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.4))
+                        HStack(spacing: 8) {
+                            PetAvatar(act: activity.act, size: 26)
+                            HStack(spacing: 5) {
+                                ForEach(0..<3, id: \.self) { _ in
+                                    Circle()
+                                        .fill(bubbleMine.opacity(0.6))
+                                        .frame(width: 5, height: 5)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(bubblePet)
+                            )
                         }
-                        .padding(.leading, 4)
+                        .padding(.leading, 2)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -111,20 +169,56 @@ struct ChatView: View {
         }
     }
 
+    private var sentinelHint: String {
+        if directMode {
+            return "手机上直连 API 在跑，\n说句话试试。"
+        }
+        return "说句话试试，她在电脑那边等着。"
+    }
+
     @ViewBuilder
     private func row(_ m: ChatMessage) -> some View {
-        HStack {
-            if m.mine { Spacer(minLength: 40) }
-            Text(m.text)
-                .font(.system(size: 15))
-                .foregroundStyle(m.mine ? Color.black.opacity(0.85) : Color.white.opacity(0.92))
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(m.failed ? Color.red.opacity(0.25) : (m.mine ? bubbleMine : bubblePet))
-                )
-            if !m.mine { Spacer(minLength: 40) }
+        if m.mine {
+            HStack {
+                Spacer(minLength: 44)
+                Text(m.text)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Color.black.opacity(0.85))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(bubbleMine)
+                    )
+            }
+        } else {
+            HStack(alignment: .bottom, spacing: 7) {
+                PetAvatar(act: activity.act, size: 28)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(m.text)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(m.failed ? Color.red.opacity(0.22) : bubblePet)
+                        )
+                    if m.viaAPI {
+                        Text("直连 API")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.25))
+                            .padding(.leading, 4)
+                    }
+                }
+                .onTapGesture {
+                    guard !m.failed, voiceOn else { return }
+                    speak(m.text)
+                }
+
+                Spacer(minLength: 44)
+            }
         }
     }
 
@@ -170,17 +264,43 @@ struct ChatView: View {
         sending = true
 
         Task {
+            if directMode {
+                do {
+                    let reply = try await RemoteAPI.chat(text)
+                    await MainActor.run {
+                        messages.append(ChatMessage(mine: false, text: reply, viaAPI: true))
+                        sending = false
+                        online = true
+                    }
+                    if voiceOn { speak(reply) }
+                } catch {
+                    let msg = error.localizedDescription
+                    await MainActor.run {
+                        messages.append(ChatMessage(mine: false,
+                                                    text: "API 没通：「\(msg)」",
+                                                    failed: true,
+                                                    viaAPI: true))
+                        sending = false
+                        online = false
+                    }
+                }
+                return
+            }
+
             do {
                 let r = try await PetAPI.chat(text)
+                let reply = r.text
                 await MainActor.run {
-                    messages.append(ChatMessage(mine: false, text: r.text))
+                    messages.append(ChatMessage(mine: false, text: reply))
                     sending = false
                     online = true
                 }
+                if voiceOn { speak(reply) }
             } catch {
+                let msg = error.localizedDescription
                 await MainActor.run {
                     messages.append(ChatMessage(mine: false,
-                                                text: "没接上：「\(error.localizedDescription)」",
+                                                text: "没接上：「\(msg)」",
                                                 failed: true))
                     sending = false
                     online = false
@@ -189,7 +309,19 @@ struct ChatView: View {
         }
     }
 
+    private func speak(_ text: String) {
+        if directMode {
+            SpeechReader.shared.speak(text)
+        } else {
+            voice.speak(text)
+        }
+    }
+
     private func loadProfile() async {
+        if directMode {
+            await MainActor.run { online = true }
+            return
+        }
         do {
             let p = try await PetAPI.profile()
             await MainActor.run {
@@ -209,7 +341,6 @@ struct ChatView: View {
                 activity = a
                 online = true
             }
-            // 顺手把她的状态同步到灵动岛 / 锁屏
             if #available(iOS 16.1, *) {
                 LiveActivityController.shared.sync(petName: name, activity: a)
             }

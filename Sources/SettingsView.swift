@@ -3,10 +3,23 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
+    // 电脑那只
     @State private var address = ServerStore.base
     @State private var testing = false
     @State private var result: String?
     @State private var resultOK = false
+
+    // 直连 API（手机自己聊）
+    @AppStorage("remoteEnabled") private var remoteEnabled = false
+    @AppStorage("remoteBase")    private var remoteBase = "https://api.openai.com/v1"
+    @AppStorage("remoteKey")     private var remoteKey = ""
+    @AppStorage("remoteModel")   private var remoteModel = "gpt-4o-mini"
+
+    @AppStorage("voiceOn") private var voiceOn = true
+
+    @State private var apiTesting = false
+    @State private var apiResult: String?
+    @State private var apiOK = false
 
     var body: some View {
         NavigationStack {
@@ -19,7 +32,7 @@ struct SettingsView: View {
                 } header: {
                     Text("电脑那边绵绵的地址")
                 } footer: {
-                    Text("填你电脑的局域网 IP 加端口。手机和电脑要连同一个 Wi-Fi。电脑上跑 ipconfig 能看到 IPv4 地址。")
+                    Text("填电脑的局域网 IP 加端口。手机和电脑连同一个 Wi-Fi。电脑上 ipconfig 看 IPv4 地址。端口是 8089。")
                 }
 
                 Section {
@@ -42,7 +55,70 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Text("这一版先只做了聊天和状态。语音、灵动岛、画中画悬浮在后面几版加。")
+                    Toggle("开着", isOn: $remoteEnabled)
+
+                    if remoteEnabled {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("接口地址")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            TextField("https://api.openai.com/v1", text: $remoteBase)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("API Key")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            SecureField("sk-...", text: $remoteKey)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("模型名")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            TextField("gpt-4o-mini", text: $remoteModel)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+
+                        Button {
+                            testAPI()
+                        } label: {
+                            HStack {
+                                Text(apiTesting ? "正在问…" : "试一句")
+                                Spacer()
+                                if apiTesting { ProgressView() }
+                            }
+                        }
+                        .disabled(apiTesting)
+
+                        if let r = apiResult {
+                            Text(r)
+                                .font(.system(size: 13))
+                                .foregroundStyle(apiOK ? Color.green : Color.red)
+                        }
+                    }
+                } header: {
+                    Text("手机直连 API（不经过电脑）")
+                } footer: {
+                    Text("开了以后聊天走这里，人设是精简版；关着就走电脑那只，是完整的她。兼容 OpenAI 格式的都能填（DeepSeek、通义、Kimi 等，地址填到 /v1 为止）。")
+                }
+
+                Section {
+                    Toggle("她说话要出声", isOn: $voiceOn)
+                } header: {
+                    Text("声音")
+                } footer: {
+                    Text("连电脑时用她自己那把克隆嗓音；走 API 时用手机自带的中文嗓音，音色没她本人像。")
+                }
+
+                Section {
+                    Text("电脑那边一共 132 个接口，这一版接了聊天、声音、状态、她的样子。心情、记忆、日程排在后面。")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -82,6 +158,27 @@ struct SettingsView: View {
                     testing = false
                     resultOK = false
                     result = "连不上：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func testAPI() {
+        apiTesting = true
+        apiResult = nil
+        Task {
+            do {
+                let r = try await RemoteAPI.test()
+                await MainActor.run {
+                    apiTesting = false
+                    apiOK = true
+                    apiResult = "通了，她回：\(r)"
+                }
+            } catch {
+                await MainActor.run {
+                    apiTesting = false
+                    apiOK = false
+                    apiResult = "没通：\(error.localizedDescription)"
                 }
             }
         }
