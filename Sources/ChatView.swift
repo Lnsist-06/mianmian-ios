@@ -204,9 +204,14 @@ struct ChatView: View {
     private func refreshActivity() async {
         do {
             let a = try await PetAPI.activity()
+            let name = await MainActor.run { petName }
             await MainActor.run {
                 activity = a
                 online = true
+            }
+            // 顺手把她的状态同步到灵动岛 / 锁屏
+            if #available(iOS 16.1, *) {
+                LiveActivityController.shared.sync(petName: name, activity: a)
             }
         } catch {
             await MainActor.run { online = false }
