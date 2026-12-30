@@ -47,6 +47,16 @@ enum RemoteStore {
     }
 }
 
+struct ChatContextMessage {
+    enum Role: String {
+        case user
+        case assistant
+    }
+
+    let role: Role
+    let content: String
+}
+
 // MARK: - OpenAI 兼容接口
 
 enum RemoteAPI {
@@ -69,16 +79,17 @@ enum RemoteAPI {
         }
     }
 
-    static func chat(_ text: String) async throws -> String {
+    static func chat(_ text: String, history: [ChatContextMessage] = []) async throws -> String {
         try await chat(
             text,
+            history: history,
             base: RemoteStore.base,
             key: try RemoteStore.loadKey(),
             model: RemoteStore.model
         )
     }
 
-    private static func chat(_ text: String, base: String, key: String, model: String) async throws -> String {
+    private static func chat(_ text: String, history: [ChatContextMessage] = [], base: String, key: String, model: String) async throws -> String {
         let apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !apiKey.isEmpty else { throw ConfigurationError.missingAPIKey }
         let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,12 +111,15 @@ enum RemoteAPI {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
+        var messages: [[String: String]] = [
+            ["role": "system", "content": systemPrompt]
+        ]
+        messages += history.map { ["role": $0.role.rawValue, "content": $0.content] }
+        messages.append(["role": "user", "content": text])
+
         let payload: [String: Any] = [
             "model": modelName,
-            "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": text]
-            ],
+            "messages": messages,
             "temperature": 0.85,
             "max_tokens": 400
         ]

@@ -266,6 +266,13 @@ struct ChatView: View {
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        let history = messages.suffix(20).compactMap { message -> ChatContextMessage? in
+            guard !message.failed else { return nil }
+            return ChatContextMessage(
+                role: message.mine ? .user : .assistant,
+                content: message.text
+            )
+        }
         input = ""
         messages.append(ChatMessage(mine: true, text: text))
         sending = true
@@ -273,7 +280,7 @@ struct ChatView: View {
         Task {
             if directMode {
                 do {
-                    let reply = try await RemoteAPI.chat(text)
+                    let reply = try await RemoteAPI.chat(text, history: history)
                     await MainActor.run {
                         messages.append(ChatMessage(mine: false, text: reply, viaAPI: true))
                         sending = false
