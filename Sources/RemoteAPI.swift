@@ -70,24 +70,38 @@ enum RemoteAPI {
     }
 
     static func chat(_ text: String) async throws -> String {
-        let key = try RemoteStore.loadKey().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw ConfigurationError.missingAPIKey }
-        let model = RemoteStore.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { throw ConfigurationError.missingModel }
+        try await chat(
+            text,
+            base: RemoteStore.base,
+            key: try RemoteStore.loadKey(),
+            model: RemoteStore.model
+        )
+    }
 
-        var base = RemoteStore.base.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func chat(_ text: String, base: String, key: String, model: String) async throws -> String {
+        let apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else { throw ConfigurationError.missingAPIKey }
+        let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelName.isEmpty else { throw ConfigurationError.missingModel }
+
+        var base = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         let full = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
-        guard let url = URL(string: full) else { throw PetAPIError.badURL }
+        guard let url = URL(string: full),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              url.host != nil else {
+            throw PetAPIError.badURL
+        }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 90
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         let payload: [String: Any] = [
-            "model": model,
+            "model": modelName,
             "messages": [
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": text]
@@ -98,7 +112,10 @@ enum RemoteAPI {
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        guard let http = resp as? HTTPURLResponse else {
+            throw PetAPIError.invalidResponse
+        }
+        if !(200..<300).contains(http.statusCode) {
             if let raw = try? JSONSerialization.jsonObject(with: data),
                let obj = raw as? [String: Any],
                let err = obj["error"] as? [String: Any],
@@ -124,7 +141,7 @@ enum RemoteAPI {
 
     /// 设置页点「试一句」
     @discardableResult
-    static func test() async throws -> String {
-        try await chat("在吗")
+    static func test(base: String, key: String, model: String) async throws -> String {
+        try await chat("在吗", base: base, key: key, model: model)
     }
 }

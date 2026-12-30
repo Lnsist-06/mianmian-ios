@@ -19,13 +19,14 @@ struct ChatView: View {
     @FocusState private var inputFocused: Bool
 
     @ObservedObject private var voice = VoicePlayer.shared
+    @AppStorage("remoteEnabled") private var remoteEnabled = false
     @AppStorage("voiceOn") private var voiceOn = true
 
     private let bg = Color(red: 0.07, green: 0.07, blue: 0.09)
     private let bubbleMine = Color(red: 0.95, green: 0.62, blue: 0.68)
     private let bubblePet = Color(red: 0.16, green: 0.16, blue: 0.19)
 
-    private var directMode: Bool { RemoteStore.enabled }
+    private var directMode: Bool { remoteEnabled }
 
     var body: some View {
         NavigationStack {
