@@ -10,12 +10,13 @@ struct SettingsView: View {
     @State private var resultOK = false
 
     // 直连 API（手机自己聊）
-    @AppStorage("remoteEnabled") private var remoteEnabled = false
-    @AppStorage("remoteBase")    private var remoteBase = "https://api.openai.com/v1"
-    @AppStorage("remoteKey")     private var remoteKey = ""
-    @AppStorage("remoteModel")   private var remoteModel = "gpt-4o-mini"
+    @State private var remoteEnabled = RemoteStore.enabled
+    @State private var remoteBase = RemoteStore.base
+    @State private var remoteModel = RemoteStore.model
+    @State private var remoteKey = ""
+    @State private var keyStoreError: String?
 
-    @AppStorage("voiceOn") private var voiceOn = true
+    @State private var voiceOn = UserDefaults.standard.object(forKey: "voiceOn") as? Bool ?? true
 
     @State private var apiTesting = false
     @State private var apiResult: String?
@@ -106,7 +107,15 @@ struct SettingsView: View {
                 } header: {
                     Text("手机直连 API（不经过电脑）")
                 } footer: {
-                    Text("开了以后聊天走这里，人设是精简版；关着就走电脑那只，是完整的她。兼容 OpenAI 格式的都能填（DeepSeek、通义、Kimi 等，地址填到 /v1 为止）。")
+                    Text("开了以后聊天走这里，人设是精简版；关着就走电脑那只，是完整的她。兼容 OpenAI 格式的都能填（DeepSeek、通义、Kimi 等，地址填到 /v1 为止）。API Key 会保存在 iPhone 钥匙串中。远程服务请使用 HTTPS。")
+                }
+
+                if let keyStoreError {
+                    Section {
+                        Text(keyStoreError)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.red)
+                    }
                 }
 
                 Section {
@@ -123,6 +132,9 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .task {
+                loadSettings()
+            }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -131,8 +143,7 @@ struct SettingsView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("保存") {
-                        ServerStore.base = address
-                        dismiss()
+                        saveSettings()
                     }
                     .bold()
                 }
@@ -140,14 +151,45 @@ struct SettingsView: View {
         }
     }
 
+    private func loadSettings() {
+        address = ServerStore.base
+        remoteEnabled = RemoteStore.enabled
+        remoteBase = RemoteStore.base
+        remoteModel = RemoteStore.model
+        voiceOn = UserDefaults.standard.object(forKey: "voiceOn") as? Bool ?? true
+        result = nil
+        apiResult = nil
+        keyStoreError = nil
+        do {
+            remoteKey = try RemoteStore.loadKey()
+            keyStoreError = nil
+        } catch {
+            keyStoreError = error.localizedDescription
+        }
+    }
+
+    private func saveSettings() {
+        do {
+            try RemoteStore.saveKey(remoteKey)
+            ServerStore.base = address
+            RemoteStore.enabled = remoteEnabled
+            RemoteStore.base = remoteBase
+            RemoteStore.model = remoteModel
+            UserDefaults.standard.set(voiceOn, forKey: "voiceOn")
+            keyStoreError = nil
+            dismiss()
+        } catch {
+            keyStoreError = error.localizedDescription
+        }
+    }
+
     private func test() {
-        ServerStore.base = address
         testing = true
         result = nil
         Task {
             do {
-                let a = try await PetAPI.activity()
-                let p = try await PetAPI.profile()
+                let a = try await PetAPI.activity(base: address)
+                let p = try await PetAPI.profile(base: address)
                 await MainActor.run {
                     testing = false
                     resultOK = true
@@ -168,7 +210,7 @@ struct SettingsView: View {
         apiResult = nil
         Task {
             do {
-                let r = try await RemoteAPI.test()
+                let r = try await RemoteAPI.test(base: remoteBase, key: remoteKey, model: remoteModel)
                 await MainActor.run {
                     apiTesting = false
                     apiOK = true

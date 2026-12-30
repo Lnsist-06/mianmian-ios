@@ -5,7 +5,6 @@ import Foundation
 enum RemoteStore {
     static let kEnabled = "remoteEnabled"
     static let kBase    = "remoteBase"
-    static let kKey     = "remoteKey"
     static let kModel   = "remoteModel"
 
     static var enabled: Bool {
@@ -18,20 +17,44 @@ enum RemoteStore {
         set { UserDefaults.standard.set(newValue, forKey: kBase) }
     }
 
-    static var key: String {
-        get { UserDefaults.standard.string(forKey: kKey) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: kKey) }
-    }
-
     static var model: String {
         get { UserDefaults.standard.string(forKey: kModel) ?? "gpt-4o-mini" }
         set { UserDefaults.standard.set(newValue, forKey: kModel) }
     }
 
-    static var ready: Bool {
-        enabled && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static func loadKey() throws -> String {
+        if let key = try APIKeyStore.load() {
+            UserDefaults.standard.removeObject(forKey: "remoteKey")
+            return key
+        }
+
+        let legacyKey = (UserDefaults.standard.string(forKey: "remoteKey") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacyKey.isEmpty else { return "" }
+        try APIKeyStore.save(legacyKey)
+        UserDefaults.standard.removeObject(forKey: "remoteKey")
+        return legacyKey
     }
+
+    static func saveKey(_ value: String) throws {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            try APIKeyStore.delete()
+        } else {
+            try APIKeyStore.save(key)
+        }
+        UserDefaults.standard.removeObject(forKey: "remoteKey")
+    }
+}
+
+struct ChatContextMessage {
+    enum Role: String {
+        case user
+        case assistant
+    }
+
+    let role: Role
+    let content: String
 }
 
 // MARK: - OpenAI 兼容接口
@@ -44,32 +67,69 @@ enum RemoteAPI {
     不用敬语，不自称助手或 AI。
     """
 
-    static func chat(_ text: String) async throws -> String {
-        var base = RemoteStore.base.trimmingCharacters(in: .whitespacesAndNewlines)
+    private enum ConfigurationError: LocalizedError {
+        case missingAPIKey
+        case missingModel
+
+        var errorDescription: String? {
+            switch self {
+            case .missingAPIKey: return "请在设置中填写 API Key"
+            case .missingModel: return "请在设置中填写模型名称"
+            }
+        }
+    }
+
+    static func chat(_ text: String, history: [ChatContextMessage] = []) async throws -> String {
+        try await chat(
+            text,
+            history: history,
+            base: RemoteStore.base,
+            key: try RemoteStore.loadKey(),
+            model: RemoteStore.model
+        )
+    }
+
+    private static func chat(_ text: String, history: [ChatContextMessage] = [], base: String, key: String, model: String) async throws -> String {
+        let apiKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else { throw ConfigurationError.missingAPIKey }
+        let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelName.isEmpty else { throw ConfigurationError.missingModel }
+
+        var base = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         let full = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
-        guard let url = URL(string: full) else { throw PetAPIError.badURL }
+        guard let url = URL(string: full),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              url.host != nil else {
+            throw PetAPIError.badURL
+        }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 90
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(RemoteStore.key.trimmingCharacters(in: .whitespacesAndNewlines))",
-                     forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        var messages: [[String: String]] = [
+            ["role": "system", "content": systemPrompt]
+        ]
+        messages += history.map { ["role": $0.role.rawValue, "content": $0.content] }
+        messages.append(["role": "user", "content": text])
 
         let payload: [String: Any] = [
-            "model": RemoteStore.model,
-            "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": text]
-            ],
+            "model": modelName,
+            "messages": messages,
             "temperature": 0.85,
             "max_tokens": 400
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        guard let http = resp as? HTTPURLResponse else {
+            throw PetAPIError.invalidResponse
+        }
+        if !(200..<300).contains(http.statusCode) {
             if let raw = try? JSONSerialization.jsonObject(with: data),
                let obj = raw as? [String: Any],
                let err = obj["error"] as? [String: Any],
@@ -95,7 +155,7 @@ enum RemoteAPI {
 
     /// 设置页点「试一句」
     @discardableResult
-    static func test() async throws -> String {
-        try await chat("在吗")
+    static func test(base: String, key: String, model: String) async throws -> String {
+        try await chat("在吗", base: base, key: key, model: model)
     }
 }
