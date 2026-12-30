@@ -1,15 +1,17 @@
 # 绵绵 iPhone 版
 
-把桌宠「绵绵小宠物」搬到 iPhone 的第一版骨架。目标是**自己用**，不上架，不花钱。
+把桌宠「绵绵小宠物」带到 iPhone，目标是**自己用**，不上架，不花钱。
 
 ## 这一版做了什么
 
 - 连你电脑上跑着的 `server.js`（局域网）
 - 跟她发消息、看她回（走 `/api/chat`）
 - 顶部显示她此刻在电脑上干嘛（走 `/api/pet-activity`：睡觉 / 刷手机 / 一起听 / 发呆）
-- 设置里能填电脑地址、一键测连通
+- 语音播放、灵动岛与锁屏实时活动
+- 设置里能填电脑地址、一键测连通；也可配置 OpenAI 兼容 API 直连聊天
+- API Key 保存在 iPhone 钥匙串中；旧版保存在偏好设置里的 Key 会在首次读取时迁移
 
-后面几版再加：语音、灵动岛 / 锁屏、画中画悬浮。
+画中画悬浮等功能尚未实现。
 
 ## 目录
 
@@ -18,8 +20,10 @@ project.yml              XcodeGen 工程描述（不用手点 Xcode 建工程）
 Sources/
   MianmianApp.swift      App 入口
   ChatView.swift         聊天主界面
-  SettingsView.swift     服务器地址设置
-  PetAPI.swift           接口层
+  SettingsView.swift     服务器与模型 API 设置
+  PetAPI.swift           电脑端服务接口
+  RemoteAPI.swift        OpenAI 兼容聊天接口
+  APIKeyStore.swift      iOS 钥匙串存储
 .github/workflows/
   build-ipa.yml          云端 macOS 打包，产出未签名 ipa
 ```
@@ -46,7 +50,9 @@ Sources/
 3. Windows 防火墙要放行 8089 端口（专用网络）
 4. App 里填的地址是**电脑的局域网 IP + 8089**，例如 `http://192.168.117.237:8089`（已经内置成默认值）
 
+远程模型服务应使用 HTTPS。电脑局域网服务可使用 HTTP；应用只为本地网络保留 ATS 例外，不允许任意远程明文 HTTP。
+
 ## 改代码后
 
-改完 `Sources/` 里的文件直接推 GitHub，Actions 会重新出包。
+改完 `Sources/` 里的文件推送到 GitHub 后，Actions 会重新出包；向 `main` 提交 Pull Request 时也会自动编译验证。
 本地想调结构就改 `project.yml`，它是工程配置的唯一来源。

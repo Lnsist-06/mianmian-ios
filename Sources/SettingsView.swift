@@ -12,8 +12,9 @@ struct SettingsView: View {
     // 直连 API（手机自己聊）
     @AppStorage("remoteEnabled") private var remoteEnabled = false
     @AppStorage("remoteBase")    private var remoteBase = "https://api.openai.com/v1"
-    @AppStorage("remoteKey")     private var remoteKey = ""
     @AppStorage("remoteModel")   private var remoteModel = "gpt-4o-mini"
+    @State private var remoteKey = ""
+    @State private var keyStoreError: String?
 
     @AppStorage("voiceOn") private var voiceOn = true
 
@@ -106,7 +107,15 @@ struct SettingsView: View {
                 } header: {
                     Text("手机直连 API（不经过电脑）")
                 } footer: {
-                    Text("开了以后聊天走这里，人设是精简版；关着就走电脑那只，是完整的她。兼容 OpenAI 格式的都能填（DeepSeek、通义、Kimi 等，地址填到 /v1 为止）。")
+                    Text("开了以后聊天走这里，人设是精简版；关着就走电脑那只，是完整的她。兼容 OpenAI 格式的都能填（DeepSeek、通义、Kimi 等，地址填到 /v1 为止）。API Key 会保存在 iPhone 钥匙串中。远程服务请使用 HTTPS。")
+                }
+
+                if let keyStoreError {
+                    Section {
+                        Text(keyStoreError)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.red)
+                    }
                 }
 
                 Section {
@@ -123,6 +132,9 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .task {
+                loadRemoteKey()
+            }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -131,12 +143,31 @@ struct SettingsView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("保存") {
-                        ServerStore.base = address
-                        dismiss()
+                        saveSettings()
                     }
                     .bold()
                 }
             }
+        }
+    }
+
+    private func loadRemoteKey() {
+        do {
+            remoteKey = try RemoteStore.loadKey()
+            keyStoreError = nil
+        } catch {
+            keyStoreError = error.localizedDescription
+        }
+    }
+
+    private func saveSettings() {
+        do {
+            try RemoteStore.saveKey(remoteKey)
+            ServerStore.base = address
+            keyStoreError = nil
+            dismiss()
+        } catch {
+            keyStoreError = error.localizedDescription
         }
     }
 
@@ -168,6 +199,7 @@ struct SettingsView: View {
         apiResult = nil
         Task {
             do {
+                try RemoteStore.saveKey(remoteKey)
                 let r = try await RemoteAPI.test()
                 await MainActor.run {
                     apiTesting = false

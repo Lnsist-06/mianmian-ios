@@ -5,7 +5,6 @@ import Foundation
 enum RemoteStore {
     static let kEnabled = "remoteEnabled"
     static let kBase    = "remoteBase"
-    static let kKey     = "remoteKey"
     static let kModel   = "remoteModel"
 
     static var enabled: Bool {
@@ -18,19 +17,33 @@ enum RemoteStore {
         set { UserDefaults.standard.set(newValue, forKey: kBase) }
     }
 
-    static var key: String {
-        get { UserDefaults.standard.string(forKey: kKey) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: kKey) }
-    }
-
     static var model: String {
         get { UserDefaults.standard.string(forKey: kModel) ?? "gpt-4o-mini" }
         set { UserDefaults.standard.set(newValue, forKey: kModel) }
     }
 
-    static var ready: Bool {
-        enabled && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static func loadKey() throws -> String {
+        if let key = try APIKeyStore.load() {
+            UserDefaults.standard.removeObject(forKey: "remoteKey")
+            return key
+        }
+
+        let legacyKey = (UserDefaults.standard.string(forKey: "remoteKey") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacyKey.isEmpty else { return "" }
+        try APIKeyStore.save(legacyKey)
+        UserDefaults.standard.removeObject(forKey: "remoteKey")
+        return legacyKey
+    }
+
+    static func saveKey(_ value: String) throws {
+        let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            try APIKeyStore.delete()
+        } else {
+            try APIKeyStore.save(key)
+        }
+        UserDefaults.standard.removeObject(forKey: "remoteKey")
     }
 }
 
@@ -44,7 +57,24 @@ enum RemoteAPI {
     不用敬语，不自称助手或 AI。
     """
 
+    private enum ConfigurationError: LocalizedError {
+        case missingAPIKey
+        case missingModel
+
+        var errorDescription: String? {
+            switch self {
+            case .missingAPIKey: return "请在设置中填写 API Key"
+            case .missingModel: return "请在设置中填写模型名称"
+            }
+        }
+    }
+
     static func chat(_ text: String) async throws -> String {
+        let key = try RemoteStore.loadKey().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw ConfigurationError.missingAPIKey }
+        let model = RemoteStore.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else { throw ConfigurationError.missingModel }
+
         var base = RemoteStore.base.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         let full = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
@@ -54,11 +84,10 @@ enum RemoteAPI {
         req.httpMethod = "POST"
         req.timeoutInterval = 90
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(RemoteStore.key.trimmingCharacters(in: .whitespacesAndNewlines))",
-                     forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
 
         let payload: [String: Any] = [
-            "model": RemoteStore.model,
+            "model": model,
             "messages": [
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": text]

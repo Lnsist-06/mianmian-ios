@@ -25,7 +25,7 @@ struct ChatView: View {
     private let bubbleMine = Color(red: 0.95, green: 0.62, blue: 0.68)
     private let bubblePet = Color(red: 0.16, green: 0.16, blue: 0.19)
 
-    private var directMode: Bool { RemoteStore.ready }
+    private var directMode: Bool { RemoteStore.enabled }
 
     var body: some View {
         NavigationStack {
@@ -52,9 +52,15 @@ struct ChatView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
+            .onChange(of: directMode) { isDirect in
+                Task {
+                    await loadProfile()
+                    if !isDirect { await refreshActivity() }
+                }
+            }
             .task {
                 await loadProfile()
-                await refreshActivity()
+                if !directMode { await refreshActivity() }
                 await loop()
             }
         }
@@ -319,7 +325,14 @@ struct ChatView: View {
 
     private func loadProfile() async {
         if directMode {
-            await MainActor.run { online = true }
+            do {
+                let key = try RemoteStore.loadKey()
+                let configured = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !RemoteStore.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                await MainActor.run { online = configured }
+            } catch {
+                await MainActor.run { online = false }
+            }
             return
         }
         do {
@@ -352,7 +365,7 @@ struct ChatView: View {
     private func loop() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 15_000_000_000)
-            await refreshActivity()
+            if !directMode { await refreshActivity() }
         }
     }
 }
